@@ -1,0 +1,9 @@
+mesa[viz]==3.5.1
+mesa-geo==0.9.3
+solara==1.61.0
+networkx
+numpy
+matplotlib
+geopandas
+shapely
+pyproj

@@ -1,0 +1,12 @@
+{
+"type": "FeatureCollection",
+"name": "walking_paths",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"waling_paths":null},"geometry":{"type":"LineString","coordinates":[[-73.577656200212317,45.496206728145069],[-73.577071065558272,45.495850420017177],[-73.577837707311801,45.495124944368371],[-73.578849674426493,45.495587100306658]]}},
+{"type":"Feature","properties":{"fid":1,"waling_paths":null},"geometry":{"type":"LineString","coordinates":[[-73.57959052069576,45.497129192379148],[-73.578733974088721,45.496727604203542]]}},
+{"type":"Feature","properties":{"fid":2,"waling_paths":null},"geometry":{"type":"LineString","coordinates":[[-73.578733974088721,45.496727604203535],[-73.578138362209671,45.497337937576781]]}},
+{"type":"Feature","properties":{"fid":3,"waling_paths":null},"geometry":{"type":"LineString","coordinates":[[-73.578733974088721,45.496727604203535],[-73.577656200212317,45.496206728145069]]}},
+{"type":"Feature","properties":{"fid":4,"waling_paths":null},"geometry":{"type":"LineString","coordinates":[[-73.577656200212317,45.496206728145069],[-73.577099350376159,45.496796623233266]]}}
+]
+}
