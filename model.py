@@ -11,6 +11,8 @@ import numpy as np
 from mesa.datacollection import DataCollector
 from pyproj import Transformer
 from shapely.geometry import Point
+from daily_schedule import DAY_MINUTES, sample_schedule
+from waste import BIN_CATEGORIES, DEFAULT_DENSITY_KG_PER_L, DEFAULT_WASTE_PROFILE, DisposalRecord, WasteItem
 
 
 bin_data = [
@@ -141,6 +143,10 @@ class PersonAgent(mg.GeoAgent):
         self.steps_engaged_sorter = 0
         self.steps_uninvolved = 0
         self.awareness = 0.0  # Initialize awareness
+        self.waste_rate_kg_per_hour = model.waste_rate_kg_per_hour
+        self.waste_profile = model.waste_profile.copy()
+        self.waste_mass_budget_kg = 0.0
+        self.carried_waste = []
 
 
         # Psychological / Social traits
@@ -187,6 +193,60 @@ class PersonAgent(mg.GeoAgent):
 
     def __repr__(self):
         return f"Person {self.unique_id}"
+
+    def set_daily_schedule(self, schedule):
+        self.daily_schedule = schedule
+        self.campus_state = "pending"
+        self.route = []
+        self.route_index = 0
+        self.path_progress = 0.0
+
+    def set_route(self, origin, destination):
+        self.route = nx.shortest_path(
+            self.model.walking_graph, origin, destination, weight="length"
+        )
+        self.route_index = 0
+        self.path_progress = 0.0
+        self.geometry = self.model.walking_graph.nodes[origin]["geometry"]
+
+    def advance_route(self, distance):
+        """Follow the shortest walking route and stop exactly at its target."""
+        remaining = max(0.0, float(distance))
+        while remaining > 0 and self.route_index < len(self.route) - 1:
+            u, v = self.route[self.route_index:self.route_index + 2]
+            length = self.model.walking_graph.edges[u, v]["length"]
+            travel = min(remaining, length - self.path_progress)
+            self.path_progress += travel
+            remaining -= travel
+            self.geometry = self.model.point_along_walking_edge(u, v, self.path_progress)
+            if self.path_progress >= length:
+                self.route_index += 1
+                self.path_progress = 0.0
+                self.geometry = self.model.walking_graph.nodes[v]["geometry"]
+        return self.route_index == len(self.route) - 1
+
+    def update_daily_location(self):
+        schedule = self.daily_schedule
+        minute = self.model.minute_of_day
+        if self.campus_state == "pending" and minute >= schedule.arrival_minute:
+            self.campus_state = "arriving"
+            self.set_route(schedule.arrival_node, schedule.destination_node)
+        if self.campus_state in ("arriving", "staying") and minute >= schedule.departure_minute:
+            was_staying = self.campus_state == "staying"
+            self.campus_state = "leaving"
+            origin = self.route[-1] if was_staying else self.route[self.route_index]
+            # An agent already on an edge finishes that edge before heading out.
+            if self.route_index < len(self.route) - 1 and self.path_progress:
+                self.advance_route(self.model.walking_graph.edges[
+                    self.route[self.route_index], self.route[self.route_index + 1]
+                ]["length"] - self.path_progress)
+                origin = self.route[self.route_index]
+            self.set_route(origin, schedule.arrival_node)
+        if self.campus_state in ("arriving", "leaving"):
+            arrived = self.advance_route(self.model.path_step_distance)
+            if arrived:
+                self.campus_state = "staying" if self.campus_state == "arriving" else "left"
+        return self.campus_state in ("arriving", "staying", "leaving")
 
     def initialize_on_walking_edge(self, u, v, progress):
         """Place the agent on one walking-graph edge.
@@ -337,8 +397,12 @@ class PersonAgent(mg.GeoAgent):
 
 
     def step(self):
+        if not self.update_daily_location():
+            return
+        self.generate_waste()
+        self.dispose_waste()
         neighbors_ids = list(self.model.network.neighbors(self.unique_id))
-        neighbors = [agent for agent in self.model.person_agents if agent.unique_id in neighbors_ids]
+        neighbors = [agent for agent in self.model.person_agents if agent.unique_id in neighbors_ids and agent.campus_state in ("arriving", "staying", "leaving")]
 
         # === Network engaged_sorter neighbors count ===
         net_engaged_sorter = sum(1 for neighbor in neighbors if neighbor.agent_type == "engaged_sorter")
@@ -354,7 +418,7 @@ class PersonAgent(mg.GeoAgent):
         spatial_neighbors = self.model.space.get_intersecting_agents(temp_agent)
         spatial_engaged_sorter = [
             agent for agent in spatial_neighbors
-            if isinstance(agent, PersonAgent) and agent.agent_type == "engaged_sorter" and agent != self
+            if isinstance(agent, PersonAgent) and agent.campus_state in ("arriving", "staying", "leaving") and agent.agent_type == "engaged_sorter" and agent != self
         ]
 
         engaged_sorter_net_count = net_engaged_sorter
@@ -414,10 +478,66 @@ class PersonAgent(mg.GeoAgent):
         # === Path-constrained movement ===
         # One model step is currently treated as one minute. For this first
         # routing test, movement distance is a simple fixed model parameter.
-        self.move_along_walking_network(self.model.path_step_distance)
+        # Scheduled routing is handled at the start of this step.
 
         # === Count agent type for model summary ===
         self.model.counts[self.agent_type] += 1
+
+    def generate_waste(self):
+        """Accumulate an hourly mass rate while on campus; emit discrete items."""
+        self.waste_mass_budget_kg += self.waste_rate_kg_per_hour / 60
+        while self.waste_mass_budget_kg + 1e-12 >= self.model.waste_item_mass_kg:
+            self.waste_mass_budget_kg -= self.model.waste_item_mass_kg
+            category = self.random.choices(
+                list(self.waste_profile), weights=list(self.waste_profile.values())
+            )[0]
+            item = WasteItem(
+                self.model.waste_item_mass_kg, category,
+                DEFAULT_DENSITY_KG_PER_L[category],
+            )
+            self.carried_waste.append(item)
+            self.model.generated_items.append(item)
+
+    def dispose_waste(self):
+        if not self.carried_waste or not self.model.station_map:
+            return
+        reachable = sorted(
+            (station for station in self.model.station_map.values()
+             if station.geometry.distance(self.geometry) <= self.model.disposal_radius_m),
+            key=lambda station: station.geometry.distance(self.geometry),
+        )
+        if not reachable:
+            return
+        for item in self.carried_waste[:]:
+            # A person attempting to sort can use any station within reach.
+            # Otherwise they use the nearest station and its landfill bin.
+            accuracy = {
+                "engaged_sorter": 1.0,
+                "eager_sorter": 0.65,
+                "passive_knower": 0.30,
+                "uninvolved": 0.0,
+            }.get(self.agent_type, 0.0)
+            correct_stations = [
+                station for station in reachable
+                if any(b.category == item.category and b.can_accept(item) for b in station.bins)
+            ]
+            attempts_sorting = bool(correct_stations) and self.random.random() < accuracy
+            station = correct_stations[0] if attempts_sorting else reachable[0]
+            fitting = [b for b in station.bins if b.can_accept(item)]
+            if not fitting:
+                continue
+            correct = [b for b in fitting if b.category == item.category]
+            if correct and attempts_sorting:
+                chosen = correct[0]
+            else:
+                chosen = next((b for b in fitting if b.category == "landfill"), fitting[0])
+            if chosen.dispose(item):
+                self.carried_waste.remove(item)
+                self.model.disposal_records.append(DisposalRecord(
+                    item, self.unique_id, station.station_id, chosen.bin_id,
+                    chosen.category, chosen.category == item.category,
+                    self.model.minute_of_day,
+                ))
 
 class NeighbourhoodAgent(mg.GeoAgent):
     """Neighbourhood agent. Changes color according to number of engaged_sorter inside it (spatially or via network)."""
@@ -433,7 +553,7 @@ class NeighbourhoodAgent(mg.GeoAgent):
     def color_sustainable_area(self):
         # Step 1: Get agents spatially intersecting this neighborhood
         spatial_neighbors = self.model.space.get_intersecting_agents(self)
-        spatial_engaged_sorter = [agent for agent in spatial_neighbors if getattr(agent, "agent_type", None) == "engaged_sorter"]
+        spatial_engaged_sorter = [agent for agent in spatial_neighbors if getattr(agent, "campus_state", None) in ("arriving", "staying", "leaving") and getattr(agent, "agent_type", None) == "engaged_sorter"]
 
         # Step 2: Get agents connected through network to those in the neighborhood
         network_engaged_sorter = set()
@@ -460,13 +580,16 @@ class NeighbourhoodAgent(mg.GeoAgent):
         self.model.counts[self.agent_type] += 1
 
 class WasteBinAgent(mg.GeoAgent):
-    def __init__(self, model, geometry, crs, bin_type="landfill", capacity=100,
+    def __init__(self, model, geometry, crs, bin_type="Trash", capacity=100,
                  visible=True, instructions=True,
-                 cleanliness=1.0, more_favorable=False):
+                 cleanliness=1.0, more_favorable=False, bin_id=None):
         super().__init__(model, geometry, crs)
         self.bin_type = bin_type
-        self.capacity = capacity
-        self.fill_level = 0  # starts empty
+        self.category = BIN_CATEGORIES[bin_type]
+        self.bin_id = bin_id
+        self.capacity = capacity  # litres
+        self.fill_level = 0.0  # litres
+        self.items = []
         self.visible = visible
         self.instructions = instructions
         self.cleanliness = cleanliness  # 0.0 (dirty) to 1.0 (clean)
@@ -475,15 +598,20 @@ class WasteBinAgent(mg.GeoAgent):
     def is_full(self):
         return self.fill_level >= self.capacity
 #disposing of waste
-    def dispose(self, amount):
-        if self.is_full():
+    def can_accept(self, item):
+        return self.fill_level + item.volume_l <= self.capacity + 1e-9
+
+    def dispose(self, item):
+        if not self.can_accept(item):
             return False
-        self.fill_level += amount
+        self.fill_level += item.volume_l
+        self.items.append(item)
         return True
 
 #reset bin        
     def reset_bin(self):
-        self.fill_level = 0    
+        self.fill_level = 0.0
+        self.items.clear()
         
     def step(self):
         pass  # placeholder for future behavior like auto-cleaning or signaling full status
@@ -491,8 +619,10 @@ class WasteBinAgent(mg.GeoAgent):
     def status_report(self):
         return {
             "bin_type": self.bin_type,
-            "fill_level": self.fill_level,
-            "capacity": self.capacity,
+            "category": self.category,
+            "fill_level_l": self.fill_level,
+            "capacity_l": self.capacity,
+            "item_count": len(self.items),
             "cleanliness": round(self.cleanliness, 2),
             "visible": self.visible,
         }
@@ -563,9 +693,26 @@ class GeoSIR(mesa.Model):
         network_radius=5000,
         path_step_distance=10.0,
         walking_paths_file=None,
+        waste_rate_kg_per_hour=0.12,
+        waste_profile=None,
+        waste_item_mass_kg=0.05,
+        disposal_radius_m=60.0,
 
     ):
         super().__init__()
+
+        if waste_rate_kg_per_hour < 0 or waste_item_mass_kg <= 0 or disposal_radius_m < 0:
+            raise ValueError("Waste rate and radius must be nonnegative; item mass must be positive")
+        self.waste_profile = dict(DEFAULT_WASTE_PROFILE if waste_profile is None else waste_profile)
+        if (set(self.waste_profile) != set(DEFAULT_WASTE_PROFILE)
+                or any(weight < 0 for weight in self.waste_profile.values())
+                or not math.isclose(sum(self.waste_profile.values()), 1.0, abs_tol=1e-9)):
+            raise ValueError("Waste profile must give four nonnegative category shares summing to one")
+        self.waste_rate_kg_per_hour = waste_rate_kg_per_hour
+        self.waste_item_mass_kg = waste_item_mass_kg
+        self.disposal_radius_m = disposal_radius_m
+        self.generated_items = []
+        self.disposal_records = []
 
         if bin_data is None:
             bin_data = DEFAULT_BIN_DATA
@@ -628,6 +775,12 @@ class GeoSIR(mesa.Model):
         self.walking_paths_file = str(walking_paths_file)
 
         self.walking_graph = self.build_walking_graph(self.walking_paths_file)
+        self.start_minute = 7 * 60 + 30
+        self.minute_of_day = self.start_minute
+        self.entrance_nodes = [node for node, degree in self.walking_graph.degree if degree == 1]
+        if not self.entrance_nodes:
+            self.entrance_nodes = list(self.walking_graph.nodes)
+        self.destination_nodes = list(self.walking_graph.nodes)
         
         # DataCollector (assume your get_xxx_count functions exist)
         self.datacollector = mesa.DataCollector(
@@ -638,6 +791,17 @@ class GeoSIR(mesa.Model):
                 "passive_knower": get_passive_knower_count,
                 "unsustainable area": get_unsustainable_area_count,
                 "sustainable area": get_sustainable_area_count,
+                "waste_generated_kg": lambda m: sum(i.mass_kg for i in m.generated_items),
+                "waste_disposed_kg": lambda m: sum(r.item.mass_kg for r in m.disposal_records),
+                "waste_correctly_sorted_kg": lambda m: sum(
+                    r.item.mass_kg for r in m.disposal_records if r.correctly_sorted
+                ),
+                "waste_in_bins_l": lambda m: sum(b.fill_level for b in m.all_bins),
+                "waste_generated_items": lambda m: len(m.generated_items),
+                "waste_disposed_items": lambda m: len(m.disposal_records),
+                "waste_correctly_sorted_items": lambda m: sum(
+                    r.correctly_sorted for r in m.disposal_records
+                ),
             }
         )
         
@@ -678,26 +842,15 @@ class GeoSIR(mesa.Model):
                 },
             )
 
-            # Start each person at a random location on a random walking edge.
-            u, v = self.random.choice(list(self.walking_graph.edges()))
-            edge_length = self.walking_graph.edges[u, v]["length"]
-            progress = self.random.random() * edge_length
-
-            # Randomize initial direction without changing the physical point.
-            if self.random.random() < 0.5:
-                start_u, start_v = u, v
-                directed_progress = progress
-            else:
-                start_u, start_v = v, u
-                directed_progress = edge_length - progress
-
-            start_point = self.point_along_walking_edge(
-                start_u, start_v, directed_progress
+            role = self.random.choices(
+                ("student", "staff", "faculty"), weights=(0.7, 0.2, 0.1)
+            )[0]
+            daily_schedule = sample_schedule(
+                self.random, role, self.entrance_nodes, self.destination_nodes
             )
+            start_point = self.walking_graph.nodes[daily_schedule.arrival_node]["geometry"]
             person = unique_person.create_agent(start_point)
-            person.initialize_on_walking_edge(
-                start_u, start_v, directed_progress
-            )
+            person.set_daily_schedule(daily_schedule)
             self.space.add_agents(person)
             self.person_agents.append(person)
 
@@ -740,6 +893,7 @@ class GeoSIR(mesa.Model):
 
         # Create waste stations if bin_data is provided
         self.all_bins = []
+        self.station_map = {}
         if bin_data:
             self.create_waste_agents(bin_data)
 
@@ -838,6 +992,7 @@ class GeoSIR(mesa.Model):
                 bin_agent = WasteBinAgent(
                     self, pt, self.crs,
                     bin_type=bin["bin_type"],
+                    bin_id=bin["bin_id"],
                     capacity=capacity_map[bin["capacity"]],
                     visible=bin["visible"],
                     instructions=bin["instructions"],
@@ -846,7 +1001,7 @@ class GeoSIR(mesa.Model):
                 bin_agent.station = self.station_map[bin["station_id"]]
                 self.station_map[bin["station_id"]].add_bin(bin_agent)
                 self.all_bins.append(bin_agent)
-            self.space.add_agents([bin_agent])          
+            self.space.add_agents(self.all_bins)
 
     def compute_station_convenience_custom(bin_data):
         """
@@ -899,13 +1054,12 @@ class GeoSIR(mesa.Model):
         }
 
     def step(self):
+        if not self.running:
+            return
+        self.minute_of_day += 1
         self.reset_counts()
 
 
-        # Reset all bins directly
-        for bin_agent in self.all_bins:
-            bin_agent.reset_bin()
-    
         # Update PersonAgents — note intention logic must use self.network neighbors now
         self.agents_by_type[PersonAgent].shuffle_do("step")
 
@@ -914,8 +1068,8 @@ class GeoSIR(mesa.Model):
 
         self.datacollector.collect(self)
 
-        # Stop if no engaged_sorter left
-        if self.counts["engaged_sorter"] == 0:
+        # The first experiment runs for exactly one simulated day.
+        if self.minute_of_day >= self.start_minute + DAY_MINUTES:
             self.running = False
             
     def plot_network(self):
