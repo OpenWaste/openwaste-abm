@@ -1,0 +1,120 @@
+{
+  "created_at": "2026-10-05T02:34:41.029548+00:00",
+  "python": "3.13.5",
+  "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+  "scope": "CPU only; excludes widget synchronization, charts, network and browser drawing.",
+  "results": [
+    {
+      "population": 100,
+      "initialization_s": 0.05668129100013175,
+      "seed": 42,
+      "warmup_minutes": 60,
+      "measured_minutes": 30,
+      "end_minute": 540,
+      "active_min": 22,
+      "active_max": 33,
+      "payload_bytes_max": 6084,
+      "social_edges": 1050,
+      "step": {
+        "median_ms": 1.3601870000456984,
+        "p95_ms": 1.7867500000647851
+      },
+      "snapshot": {
+        "median_ms": 0.08120850043269456,
+        "p95_ms": 0.14070799988985527
+      },
+      "geojson": {
+        "median_ms": 0.008291499852930428,
+        "p95_ms": 0.013166999451641459
+      },
+      "serialization": {
+        "median_ms": 0.05416699968918692,
+        "p95_ms": 0.08429199988313485
+      }
+    },
+    {
+      "population": 500,
+      "initialization_s": 0.02300887499950477,
+      "seed": 42,
+      "warmup_minutes": 60,
+      "measured_minutes": 30,
+      "end_minute": 540,
+      "active_min": 117,
+      "active_max": 168,
+      "payload_bytes_max": 30953,
+      "social_edges": 4913,
+      "step": {
+        "median_ms": 7.011604000126681,
+        "p95_ms": 12.856416000431636
+      },
+      "snapshot": {
+        "median_ms": 0.3985205003118608,
+        "p95_ms": 0.5299579997881665
+      },
+      "geojson": {
+        "median_ms": 0.04458349985725363,
+        "p95_ms": 0.08216700007324107
+      },
+      "serialization": {
+        "median_ms": 0.21981200006848667,
+        "p95_ms": 0.2867920002245228
+      }
+    },
+    {
+      "population": 1000,
+      "initialization_s": 0.03173462499944435,
+      "seed": 42,
+      "warmup_minutes": 60,
+      "measured_minutes": 30,
+      "end_minute": 540,
+      "active_min": 243,
+      "active_max": 352,
+      "payload_bytes_max": 64852,
+      "social_edges": 9772,
+      "step": {
+        "median_ms": 20.420499999545427,
+        "p95_ms": 31.039291000524827
+      },
+      "snapshot": {
+        "median_ms": 0.8457284998257819,
+        "p95_ms": 1.0807079997903202
+      },
+      "geojson": {
+        "median_ms": 0.09622900006434065,
+        "p95_ms": 0.2660000000105356
+      },
+      "serialization": {
+        "median_ms": 0.4490209998948558,
+        "p95_ms": 0.5896249995203107
+      }
+    },
+    {
+      "population": 5000,
+      "initialization_s": 0.13047945900052582,
+      "seed": 42,
+      "warmup_minutes": 60,
+      "measured_minutes": 30,
+      "end_minute": 540,
+      "active_min": 1157,
+      "active_max": 1752,
+      "payload_bytes_max": 324266,
+      "social_edges": 49974,
+      "step": {
+        "median_ms": 236.35902050000368,
+        "p95_ms": 377.3903330002213
+      },
+      "snapshot": {
+        "median_ms": 4.762437499721273,
+        "p95_ms": 6.120542000644491
+      },
+      "geojson": {
+        "median_ms": 0.6006454996168031,
+        "p95_ms": 1.540082999781589
+      },
+      "serialization": {
+        "median_ms": 2.078499500385078,
+        "p95_ms": 2.780499999971653
+      }
+    }
+  ]
+}

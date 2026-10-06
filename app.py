@@ -1,15 +1,21 @@
 from pathlib import Path
+from html import escape
 import json
+import asyncio
 import os
 from urllib.parse import quote
 
 import ipyleaflet
+import ipyvuetify
+import reacton.ipywidgets as widgets
 import solara
 from matplotlib.figure import Figure
-from pyproj import Transformer
+from shapely.geometry import shape
 
 from model import GeoSIR, PersonAgent
-from waste import CATEGORIES
+from map_data import agent_snapshot, agent_geojson, xy_to_latlon
+from local_config import carto_api_key
+from waste import CATEGORIES, RULE_MESSAGES
 
 
 # ----------------------------
@@ -17,15 +23,16 @@ from waste import CATEGORIES
 # ----------------------------
 
 pop_size = solara.reactive(80)
-mobility_range = solara.reactive(500)
-initial_engaged_sorter_fraction = solara.reactive(0.30)
-initial_uninvolved_fraction = solara.reactive(0.40)
-init_intention = solara.reactive(0.40)
-exposure_dist = solara.reactive(800)
-max_intention_threshold = solara.reactive(0.70)
-max_dropout_time = solara.reactive(7)
 waste_rate = solara.reactive(0.12)
-disposal_radius = solara.reactive(60)
+disposal_radius = solara.reactive(8)
+walking_speed = solara.reactive(1.3)
+random_seed = solara.reactive(42)
+smart_bins = solara.reactive(False)
+screens = solara.reactive(False)
+ambassador_mode = solara.reactive("off")
+cleaner_count = solara.reactive(1)
+cleaning_interval = solara.reactive(30)
+compost_enabled = solara.reactive(True)
 
 playing = solara.reactive(False)
 step_delay = solara.reactive(0.6)
@@ -37,13 +44,14 @@ model_epoch = solara.reactive(0)
 def make_model():
     return GeoSIR(
         pop_size=pop_size.value,
-        mobility_range=mobility_range.value,
-        initial_engaged_sorter_fraction=initial_engaged_sorter_fraction.value,
-        initial_uninvolved_fraction=initial_uninvolved_fraction.value,
-        init_intention=init_intention.value,
-        exposure_dist=exposure_dist.value,
-        max_intention_threshold=max_intention_threshold.value,
-        max_dropout_time=max_dropout_time.value,
+        seed=random_seed.value,
+        walking_speed_m_s=walking_speed.value,
+        smart_bins=smart_bins.value,
+        screens=screens.value,
+        ambassador_mode=ambassador_mode.value,
+        cleaner_count=cleaner_count.value,
+        cleaning_interval_minutes=cleaning_interval.value,
+        compost_enabled=compost_enabled.value,
         waste_rate_kg_per_hour=waste_rate.value,
         disposal_radius_m=disposal_radius.value,
     )
@@ -55,34 +63,6 @@ model_state = solara.reactive(make_model())
 # ----------------------------
 # Mapping helpers
 # ----------------------------
-
-PERSON_COLORS = {
-    "engaged_sorter": "green",
-    "eager_sorter": "orange",
-    "uninvolved": "red",
-    "passive_knower": "blue",
-}
-
-
-def person_icon_url(color):
-    """A compact person symbol that stays readable without covering paths."""
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" '
-        'viewBox="0 0 20 20">'
-        f'<circle cx="10" cy="10" r="9" fill="{color}" stroke="white" stroke-width="1.5"/>'
-        '<circle cx="10" cy="7" r="2.2" fill="white"/>'
-        '<path d="M5.8 15c.3-2.5 1.8-3.8 4.2-3.8s3.9 1.3 4.2 3.8" '
-        'fill="white"/>'
-        '</svg>'
-    )
-    return "data:image/svg+xml," + quote(svg, safe="")
-
-
-PERSON_ICON_URLS = {
-    agent_type: person_icon_url(color)
-    for agent_type, color in PERSON_COLORS.items()
-}
-
 
 def station_icon_url(color):
     """A compact trash-can symbol with a colour-coded background."""
@@ -105,21 +85,58 @@ STATION_ICON_URLS = {
 }
 
 
-def xy_to_latlon(model, geometry):
-    transformer = Transformer.from_crs(model.crs, "EPSG:4326", always_xy=True)
-    lon, lat = transformer.transform(geometry.x, geometry.y)
-    return (lat, lon)
+def building_label_icon_url(code):
+    """A compact SVG label without Leaflet's default DivIcon background."""
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="24" '
+        'viewBox="0 0 36 24">'
+        '<rect x="1" y="1" width="34" height="22" rx="4" '
+        'fill="white" fill-opacity="0.9" stroke="#555" stroke-width="1"/>'
+        '<text x="18" y="16" text-anchor="middle" fill="#222" '
+        'font-family="sans-serif" font-size="13" font-weight="700">'
+        f'{escape(code)}'
+        '</text></svg>'
+    )
+    return "data:image/svg+xml," + quote(svg, safe="")
 
 
 _geojson_path = Path(__file__).with_name("export.geojson")
 with _geojson_path.open("r", encoding="utf-8") as f:
     BUILDING_GEOJSON = json.load(f)
 
-_walking_geojson_path = Path(__file__).with_name("walking_paths.geojson")
+BUILDING_LABELS = []
+for feature in BUILDING_GEOJSON["features"]:
+    properties = feature.get("properties", {})
+    full_name = properties.get("name", "Building")
+    building_code = full_name.split(" - ", 1)[0]
+    label_point = shape(feature["geometry"]).representative_point()
+    BUILDING_LABELS.append(
+        {
+            "code": building_code,
+            "name": full_name,
+            "location": (label_point.y, label_point.x),
+            "icon_url": building_label_icon_url(building_code),
+        }
+    )
+
+_walking_geojson_path = Path(__file__).with_name("walking_paths_sep28.geojson")
 with _walking_geojson_path.open("r", encoding="utf-8") as f:
     WALKING_PATHS_GEOJSON = json.load(f)
 
-_carto_key = os.environ.get("CARTO_BASEMAP_API_KEY", "").strip()
+# Frame the path network rather than the wider campus; keep this initial view
+# constant during updates so playback never resets a user's pan/zoom.
+_path_bounds = [shape(feature["geometry"]).bounds for feature in WALKING_PATHS_GEOJSON["features"]]
+WALKING_CENTER = (
+    (min(b[1] for b in _path_bounds) + max(b[3] for b in _path_bounds)) / 2,
+    (min(b[0] for b in _path_bounds) + max(b[2] for b in _path_bounds)) / 2,
+)
+
+WALKING_BOUNDS = [
+    [min(b[1] for b in _path_bounds) - 0.00004, min(b[0] for b in _path_bounds) - 0.00004],
+    [max(b[3] for b in _path_bounds) + 0.00004, max(b[2] for b in _path_bounds) + 0.00004],
+]
+
+_carto_key = carto_api_key()
 if _carto_key:
     BASEMAP_URL = (
         "https://basemaps.cartocdn.com/rastertiles/light_nolabels/"
@@ -145,6 +162,8 @@ def refresh():
 
 
 def reset_model():
+    if playing.value:
+        return
     playing.value = False
     model_state.value = make_model()
     model_epoch.value += 1
@@ -152,6 +171,8 @@ def reset_model():
 
 
 def step_model():
+    if playing.value:
+        return
     model = model_state.value
     if getattr(model, "running", True):
         model.step()
@@ -159,6 +180,8 @@ def step_model():
 
 
 def run_steps(n):
+    if playing.value:
+        return
     playing.value = False
     model = model_state.value
     for _ in range(n):
@@ -169,7 +192,8 @@ def run_steps(n):
 
 
 def toggle_play():
-    playing.value = not playing.value
+    if playing.value or getattr(model_state.value, "running", True):
+        playing.value = not playing.value
 
 
 @solara.component
@@ -212,6 +236,8 @@ def PlayLoop():
 
 @solara.component
 def AgentMap(model):
+    center, set_center = solara.use_state(WALKING_CENTER)
+    zoom, set_zoom = solara.use_state(19.5)
     # Rerun this component when agent positions/state change.
     refresh_counter.get()
     epoch = model_epoch.value
@@ -220,6 +246,8 @@ def AgentMap(model):
         ipyleaflet.TileLayer.element(
             url=BASEMAP_URL,
             attribution=BASEMAP_ATTRIBUTION,
+            max_native_zoom=19,
+            max_zoom=22,
         ),
         ipyleaflet.GeoJSON.element(
             data=BUILDING_GEOJSON,
@@ -240,6 +268,23 @@ def AgentMap(model):
         ),
     ]
 
+    # Permanent building-code labels. Add these before the operational markers
+    # so waste stations and people remain visually prominent.
+    for building in BUILDING_LABELS:
+        layers.append(
+            ipyleaflet.Marker.element(
+                location=building["location"],
+                icon=ipyleaflet.Icon.element(
+                    icon_url=building["icon_url"],
+                    icon_size=[36, 24],
+                    icon_anchor=[18, 12],
+                ),
+                title=building["name"],
+                alt=building["name"],
+                draggable=False,
+            )
+        )
+
     # Station icon colour shows sorting accuracy; the tooltip shows fullness.
     for station in model.station_map.values():
         records = [r for r in model.disposal_records if r.station_id == station.station_id]
@@ -248,6 +293,7 @@ def AgentMap(model):
         fill_l = sum(b.fill_level for b in station.bins)
         capacity_l = sum(b.capacity for b in station.bins)
         fill_fraction = fill_l / capacity_l
+        station_name = station.label or f"Waste station {station.station_id}"
         layers.append(
             ipyleaflet.Marker.element(
                 location=xy_to_latlon(model, station.geometry),
@@ -257,54 +303,64 @@ def AgentMap(model):
                     icon_anchor=[11, 11],
                 ),
                 title=(
-                    f"Waste station {station.station_id}: "
+                    f"{station.station_id} — {station_name}: "
                     f"{fill_l:.1f}/{capacity_l:.0f} L "
                     f"({fill_fraction:.1%} full, {len(records)} disposals)"
                 ),
-                alt=f"Waste station {station.station_id}",
+                alt=f"Waste station {station.station_id}: {station_name}",
                 draggable=False,
-            ).key(f"station-{epoch}-{station.station_id}-{len(records)}")
+            ).key(f"station-{epoch}-{station.station_id}")
         )
 
-    # Moving people. Stable order means Reacton can update the same widget
-    # instances rather than replacing the whole map.
-    for person in model.person_agents:
-        if person.campus_state in ("pending", "left"):
-            continue
-        color = PERSON_COLORS.get(person.agent_type, "blue")
-        layers.append(
-            ipyleaflet.Marker.element(
-                location=xy_to_latlon(model, person.geometry),
-                icon=ipyleaflet.Icon.element(
-                    icon_url=PERSON_ICON_URLS.get(
-                        person.agent_type, PERSON_ICON_URLS["passive_knower"]
-                    ),
-                    icon_size=[20, 20],
-                    icon_anchor=[10, 10],
-                ),
-                title=person.agent_type.replace("_", " ").title(),
-                alt="Person agent",
-                draggable=False,
-            )
-        )
+    # One Python widget carries all people. point_style selects Leaflet circle
+    # markers, which use the map's shared Canvas renderer rather than DOM icons.
+    layers.append(
+        ipyleaflet.GeoJSON.element(
+            data=agent_geojson(agent_snapshot(model)),
+            point_style={
+                "radius": 3,
+                "color": "white",
+                "weight": 0.6,
+                "fillOpacity": 0.85,
+                "interactive": False,
+            },
+            name="People",
+        ).key(f"people-{epoch}")
+    )
 
     with solara.Column(
         style={
             "width": "100%",
-            "height": "650px",
+            "height": "437px",
             "min-width": "0",
             "overflow": "hidden",
             "isolation": "isolate",
         }
     ):
-        ipyleaflet.Map.element(
-            center=(45.4965, -73.5782),
-            zoom=17.75,
+        map_element = ipyleaflet.Map.element(
+            center=center,
+            on_center=set_center,
+            zoom=zoom,
+            on_zoom=set_zoom,
+            max_zoom=22,
             zoom_snap=0.25,
             scroll_wheel_zoom=False,
+            prefer_canvas=True,
             layers=layers,
-            layout={"height": "640px", "width": "100%"},
+            layout={"height": "350px", "width": "100%"},
         )
+
+    def frame_paths():
+        # Only on mount: preserve the user's view on every simulation refresh.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # Static/headless component rendering has no browser bounds.
+        widget = solara.get_widget(map_element)
+        task = asyncio.ensure_future(widget._fit_bounds(WALKING_BOUNDS))
+        return task.cancel
+
+    solara.use_effect(frame_paths, [])
 
 
 # ----------------------------
@@ -382,6 +438,30 @@ def SortingChart(model):
 
 
 @solara.component
+def DiversionMassChart(model):
+    refresh_counter.get()
+    fig = Figure(figsize=(5.2, 3.2))
+    ax = fig.subplots()
+    df = model.datacollector.get_model_vars_dataframe()
+    if not df.empty and df["research_disposed_kg"].iloc[-1] > 0:
+        disposed = df["research_disposed_kg"]
+        rate = 100 * df["research_diverted_kg"].div(disposed.where(disposed > 0))
+        ax.plot(df.index, rate, color="#0f766e", linewidth=2)
+        ax.set_ylim(0, 100)
+        ax.set_xlabel("Model minute")
+        ax.set_ylabel("Diversion by mass (%)")
+        ax.set_title("Correctly diverted mass / disposed mass")
+        ax.grid(True, alpha=0.25)
+    else:
+        ax.text(0.5, 0.5, "No waste disposed yet. Run the model.",
+                ha="center", va="center", transform=ax.transAxes)
+        ax.set_axis_off()
+    fig.tight_layout()
+    solara.FigureMatplotlib(fig)
+    solara.Text("Correct recycling and compost mass ÷ total disposed mass; excludes contamination and carried items.")
+
+
+@solara.component
 def DestinationChart(model):
     refresh_counter.get()
 
@@ -412,12 +492,11 @@ def DestinationChart(model):
     solara.FigureMatplotlib(fig)
 
 
-@solara.component
-def WasteDetails(model):
-    refresh_counter.get()
+def waste_details_snapshot(model):
+    parts = [f"Snapshot at model minute {model.minute_of_day}. Updates only when refreshed."]
     carried = sum(len(p.carried_waste) for p in model.person_agents)
-    solara.Markdown(f"**Generated:** {len(model.generated_items)} items  ·  **Awaiting disposal:** {carried} items")
-    solara.Markdown("**Stations** · marker colour: grey = no disposals, green = ≥75% correct, amber = 50–74%, red = <50%. Marker size shows fill.")
+    parts.append(f"**Generated:** {len(model.generated_items)} items  ·  **Awaiting disposal:** {carried} items")
+    parts.append("**Stations** · marker colour: grey = no disposals, green = ≥75% correct, amber = 50–74%, red = <50%.")
     rows = ["| Station | Correct / disposed | Fill |", "|---:|---:|---:|"]
     for station in model.station_map.values():
         records = [r for r in model.disposal_records if r.station_id == station.station_id]
@@ -425,7 +504,7 @@ def WasteDetails(model):
         filled = sum(b.fill_level for b in station.bins)
         capacity = sum(b.capacity for b in station.bins)
         rows.append(f"| {station.station_id} | {correct}/{len(records)} | {filled:.1f}/{capacity:.0f} L |")
-    solara.Markdown("\n".join(rows))
+    parts.append("\n".join(rows))
 
     if model.disposal_records:
         recent = ["| Minute | Item type | Bin used | Station | Result |", "|---:|---|---|---:|---|"]
@@ -435,7 +514,68 @@ def WasteDetails(model):
                 f"(#{record.bin_id}) | {record.station_id} | "
                 f"{'Correct' if record.correctly_sorted else 'Incorrect'} |"
             )
-        solara.Markdown("**Recent disposals**\n\n" + "\n".join(recent))
+        parts.append("**Recent disposals**\n\n" + "\n".join(recent))
+
+    return "\n\n".join(parts)
+
+
+@solara.component
+def WasteDetails(model):
+    snapshot, set_snapshot = solara.use_state(None)
+    with solara.Row():
+        widgets.Button(
+            description="Hide details" if snapshot is not None else "Show details",
+            on_click=lambda: set_snapshot(None if snapshot is not None else waste_details_snapshot(model)),
+        )
+        if snapshot is not None:
+            widgets.Button(description="Refresh snapshot", on_click=lambda: set_snapshot(waste_details_snapshot(model)))
+    if snapshot is not None:
+        with solara.Column(style={"height": "420px", "overflow-y": "auto", "overflow-anchor": "none"}):
+            solara.Markdown(snapshot)
+
+
+def set_station_option(station, attribute, value):
+    setattr(station, attribute, value)
+    refresh()
+
+
+@solara.component
+def ResearchOutcomes(model):
+    refresh_counter.get()
+    m = model.research_metrics()
+    # Fixed rows avoid changing paragraph wraps and Markdown table reflow.
+    values = [
+        ("Knowledge", f"{m['knowledge_percent']:.1f}%"),
+        ("Learning events", str(m['learning_events'])),
+        ("Correct diversion", f"{m['diverted_kg']:.2f} kg"),
+        ("Contamination", f"{m['contamination_kg']:.2f} kg"),
+        ("Carried", f"{m['carried_kg']:.2f} kg"),
+        ("Collected", f"{m['collected_kg']:.2f} kg"),
+        ("Illustrative emissions", f"{m['co2e_kg']:.2f} kg CO₂e"),
+        ("Avoided vs landfill", f"{m['avoided_co2e_kg']:.2f} kg CO₂e"),
+    ]
+    def row(label, value):
+        return (
+            '<tr style="height:28px">'
+            f'<td style="width:56%;padding:2px 0">{escape(label)}</td>'
+            '<td style="text-align:right;white-space:nowrap;padding:2px 0;'
+            f'font-variant-numeric:tabular-nums">{escape(value)}</td></tr>'
+        )
+    table_style = "width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px"
+    solara.HTML(tag="div", unsafe_innerHTML=(
+        f'<table style="{table_style}"><tbody>'
+        + ''.join(row(label, value) for label, value in values)
+        + '</tbody></table><div style="height:22px;font-size:12px">'
+        + 'Emissions comparison covers disposed waste only.</div>'
+    )).key("outcome-values")
+    solara.HTML(tag="div", unsafe_innerHTML=(
+        f'<table style="{table_style}"><thead><tr style="height:32px">'
+        '<th style="width:56%;text-align:left">Rule</th>'
+        '<th style="text-align:right">Agents who know it</th></tr></thead><tbody>'
+        + ''.join(row(rule.replace('_', ' '), str(sum(rule in p.known_rules for p in model.person_agents)))
+                  for rule in RULE_MESSAGES)
+        + '</tbody></table>'
+    )).key("knowledge-table")
 
 
 # ----------------------------
@@ -443,7 +583,19 @@ def WasteDetails(model):
 # ----------------------------
 
 @solara.component
-def Page():
+def CompactCheckbox(*, label, value, on_value=None):
+    checked = solara.use_reactive(value, on_value)
+    # Vuetify 3 reserves validation-message space even for boolean controls.
+    # Use its native compact density; retain compatibility with Vuetify 2.
+    sizing = {"density": "compact"} if "density" in ipyvuetify.Checkbox.class_traits() else {"dense": True}
+    return solara.v.Checkbox(
+        label=label, v_model=checked.value, on_v_model=checked.set,
+        hide_details=True, style_="margin: 0; flex: 0 0 auto;", **sizing,
+    )
+
+
+@solara.component
+def Page(map_component=AgentMap, renderer_name="Leaflet"):
     PlayLoop()
     model = model_state.value
 
@@ -458,7 +610,8 @@ def Page():
             "overflow-x": "hidden",
         }
     ):
-        solara.Markdown("# ABM Waste Behavior")
+        solara.Markdown("# OpenWaste · Research v2")
+        solara.Markdown("Provisional parameters: survey distributions, item profiles and carbon factors await calibration.")
 
         with solara.Row(
             style={
@@ -481,42 +634,16 @@ def Page():
                 with solara.Card("Model parameters"):
                     solara.SliderInt(
                         "Population size", value=pop_size,
-                        min=10, max=100, step=1
+                        min=10, max=5000, step=10
                     )
-                    solara.SliderInt(
-                        "Mobility range", value=mobility_range,
-                        min=100, max=1000, step=50
-                    )
-                    solara.Text("Initial engaged sorter fraction")
-                    solara.SliderFloat(
-                        "",
-                        value=initial_engaged_sorter_fraction,
-                        min=0.0, max=1.0, step=0.05
-                    )
-                    solara.Text("Initial uninvolved fraction")
-                    solara.SliderFloat(
-                        "",
-                        value=initial_uninvolved_fraction,
-                        min=0.0, max=1.0, step=0.05
-                    )
-                    solara.SliderFloat(
-                        "Initial intention", value=init_intention,
-                        min=0.0, max=1.0, step=0.05
-                    )
-                    solara.SliderInt(
-                        "Exposure distance", value=exposure_dist,
-                        min=100, max=1500, step=50
-                    )
-                    solara.Text("Maximum intention threshold")
-                    solara.SliderFloat(
-                        "",
-                        value=max_intention_threshold,
-                        min=0.0, max=1.0, step=0.05
-                    )
-                    solara.SliderInt(
-                        "Maximum dropout time", value=max_dropout_time,
-                        min=1, max=20, step=1
-                    )
+                    solara.InputInt("Random seed", value=random_seed)
+                    solara.SliderFloat("Walking speed (m/s)", value=walking_speed, min=0.5, max=2.0, step=0.1)
+                    CompactCheckbox(label="Smart bin feedback", value=smart_bins)
+                    CompactCheckbox(label="Education screens", value=screens)
+                    solara.Select(label="Ambassadors", value=ambassador_mode, values=["off", "targeted", "random"])
+                    CompactCheckbox(label="Compost available", value=compost_enabled)
+                    solara.SliderInt("Cleaning agents", value=cleaner_count, min=0, max=5)
+                    solara.SliderInt("Minimum minutes between emptying bins", value=cleaning_interval, min=0, max=120)
                     solara.InputFloat(
                         "Waste generated (kg/person/hour)",
                         value=waste_rate,
@@ -526,16 +653,16 @@ def Page():
                     )
                     solara.SliderInt(
                         "Station reach (m)", value=disposal_radius,
-                        min=10, max=100, step=5
+                        min=1, max=30, step=1
                     )
                     solara.Markdown(
-                        "Parameter changes apply when you press **Reset model**."
+                        "Parameter changes apply when you press **Reset model**. "
+                        "Interventions set defaults for all stations; adjust individual stations below."
                     )
-                    solara.Button(
-                        "Reset model",
-                        on_click=reset_model,
-                        color="primary",
-                        block=True,
+                    widgets.Button(
+                        description="Reset model", on_click=reset_model,
+                        disabled=playing.value, button_style="primary",
+                        layout={"width": "100%"},
                     )
 
             # CENTER: simulation + map
@@ -550,9 +677,9 @@ def Page():
                 with solara.Card(
                     "Simulation",
                     style={
-                        "height": "260px",
-                        "min-height": "260px",
-                        "max-height": "260px",
+                        "height": "190px",
+                        "min-height": "190px",
+                        "max-height": "190px",
                         "box-sizing": "border-box",
                         "overflow": "hidden",
                     },
@@ -568,20 +695,24 @@ def Page():
                             "overflow": "hidden",
                         }
                     ):
-                        solara.Button(
-                            "Pause" if playing.value else "Play",
+                        widgets.Button(
+                            description="Pause" if playing.value else "Play",
                             on_click=toggle_play,
-                            color="primary" if not playing.value else "warning",
-                            style={
-                                "width": "82px",
-                                "min-width": "82px",
-                                "max-width": "82px",
-                            },
+                            button_style="warning" if playing.value else "primary",
+                            layout={"width": "82px"},
                         )
-                        solara.Button("Step", on_click=step_model)
-                        solara.Button("Run 10", on_click=lambda: run_steps(10))
-                        solara.Button("Run 50", on_click=lambda: run_steps(50))
-                        solara.Button("Reset", on_click=reset_model)
+                        for label, action in (
+                            ("Step", step_model),
+                            ("Run 10", lambda: run_steps(10)),
+                            ("Run 50", lambda: run_steps(50)),
+                            ("Reset", reset_model),
+                        ):
+                            widgets.Button(
+                                description=label,
+                                on_click=action,
+                                disabled=playing.value,
+                                layout={"width": "74px"},
+                            ).key(label)
 
                     solara.SliderInt(
                         "Steps per display update", value=steps_per_update,
@@ -593,8 +724,12 @@ def Page():
                     )
                     StatusPanel(model)
 
-                with solara.Card("Campus map"):
-                    AgentMap(model)
+                with solara.Card(f"Campus map · {renderer_name}"):
+                    map_component(model)
+                    solara.Text(
+                        "People: green = engaged sorter · amber = eager sorter · "
+                        "red = uninvolved · blue = passive knower"
+                    )
 
             # RIGHT: waste outcomes
             with solara.Column(
@@ -605,6 +740,14 @@ def Page():
                     "gap": "10px",
                 }
             ):
+                with solara.Card("Research outcomes"):
+                    ResearchOutcomes(model)
+                with solara.Card("Station interventions"):
+                    for station in model.station_map.values():
+                        solara.Markdown(f"**{station.label or station.station_id}**")
+                        for attribute, label in (("compost_enabled", "Compost"), ("smart", "Smart feedback"), ("screen", "Screen"), ("ambassador", "Ambassador")):
+                            CompactCheckbox(label=label, value=getattr(station, attribute),
+                                on_value=lambda value, st=station, attr=attribute: set_station_option(st, attr, value))
                 with solara.Card("Correct sorting"):
                     SortingChart(model)
 
@@ -612,4 +755,4 @@ def Page():
                     DestinationChart(model)
 
                 with solara.Card("Station and item details"):
-                    WasteDetails(model)
+                    WasteDetails(model).key(f"details-{model_epoch.value}")

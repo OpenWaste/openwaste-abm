@@ -1,0 +1,18 @@
+{
+"type": "FeatureCollection",
+"name": "station_bins",
+"features": [
+{"type":"Feature","properties":{"fid":1,"bin_id":"EV-01-01","station_id":"EV-01","waste_stream":"compost","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":2,"bin_id":"EV-01-02","station_id":"EV-01","waste_stream":"mixed_recycling","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":3,"bin_id":"EV-01-03","station_id":"EV-01","waste_stream":"landfill","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":4,"bin_id":"EV-02-01","station_id":"EV-02","waste_stream":"compost","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":5,"bin_id":"EV-02-02","station_id":"EV-02","waste_stream":"mixed_recycling","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":6,"bin_id":"EV-02-03","station_id":"EV-02","waste_stream":"landfill","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":7,"bin_id":"EV-03-01","station_id":"EV-03","waste_stream":"compost","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":8,"bin_id":"EV-03-02","station_id":"EV-03","waste_stream":"mixed_recycling","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":9,"bin_id":"EV-03-03","station_id":"EV-03","waste_stream":"landfill","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":10,"bin_id":"EV-04-01","station_id":"EV-04","waste_stream":"paper","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":11,"bin_id":"EV-04-02","station_id":"EV-04","waste_stream":"mixed_recycling","capacity_l":100.0,"type":"integrated","active":true},"geometry":null},
+{"type":"Feature","properties":{"fid":12,"bin_id":"EV-04-03","station_id":"EV-04","waste_stream":"landfill","capacity_l":100.0,"type":"integrated","active":true},"geometry":null}
+]
+}

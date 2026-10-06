@@ -1,7 +1,7 @@
 """Small, replaceable one-day schedule for campus visitors.
 
-Times are minutes after midnight. Walking nodes stand in for entrances and
-rooms until the model has mapped campus locations.
+Times are minutes after midnight. Location IDs identify visits; walking nodes
+are their provisional access points on the pedestrian network.
 """
 
 from dataclasses import dataclass
@@ -17,9 +17,11 @@ class DailySchedule:
     departure_minute: int
     arrival_node: tuple
     destination_node: tuple
+    arrival_location_id: str | None = None
+    destination_location_id: str | None = None
 
 
-def sample_schedule(random, role, entrances, destinations):
+def sample_schedule(random, role, entrances, destinations, location_nodes=None):
     """Draw a provisional class/work visit; departure starts the exit trip."""
     if role == "student":
         arrival = random.choice((8, 9, 10, 13, 14, 15)) * 60
@@ -35,5 +37,14 @@ def sample_schedule(random, role, entrances, destinations):
 
     arrival += random.randint(-15, 15)
     entrance = random.choice(entrances)
-    destination = random.choice([node for node in destinations if node != entrance])
-    return DailySchedule(role, arrival, min(arrival + duration, 21 * 60), entrance, destination)
+    node_for = (lambda location: location_nodes[location]) if location_nodes is not None else (lambda node: node)
+    candidates = [destination for destination in destinations
+                  if node_for(destination) != node_for(entrance)]
+    # Co-located locations still represent valid visits with no walking required.
+    destination = random.choice(candidates or list(destinations))
+    return DailySchedule(
+        role, arrival, min(arrival + duration, 21 * 60),
+        node_for(entrance), node_for(destination),
+        entrance if location_nodes is not None else None,
+        destination if location_nodes is not None else None,
+    )

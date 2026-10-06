@@ -11,10 +11,10 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends libexpat1 && \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-deckgl.txt ./
 
 RUN python -m pip install --upgrade pip && \
-    python -m pip install --no-cache-dir -r requirements.txt
+    python -m pip install --no-cache-dir -r requirements-deckgl.txt
 
 # Run as a non-root user and provide writable cache/config directories.
 RUN useradd -m -u 1000 user && \
@@ -38,4 +38,4 @@ USER user
 
 EXPOSE 7860
 
-CMD ["solara", "run", "app.py", "--host=0.0.0.0", "--port=7860"]
+CMD ["solara", "run", "app_deckgl.py", "--host=0.0.0.0", "--port=7860"]

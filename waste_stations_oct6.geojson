@@ -1,0 +1,11 @@
+{
+"type": "FeatureCollection",
+"name": "waste_stations_oct6",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"fid":1,"station_id":"EV-01","building_id":"EV","floor":"1","indoor/outdoor":"indoor"},"geometry":{"type":"Point","coordinates":[-73.578633483192789,45.495695848838096]}},
+{"type":"Feature","properties":{"fid":2,"station_id":"EV-02","building_id":"EV","floor":"1","indoor/outdoor":"indoor"},"geometry":{"type":"Point","coordinates":[-73.577564620833215,45.495852621311897]}},
+{"type":"Feature","properties":{"fid":3,"station_id":"EV-03","building_id":"EV","floor":"1","indoor/outdoor":"indoor"},"geometry":{"type":"Point","coordinates":[-73.57786944935819,45.495459595865555]}},
+{"type":"Feature","properties":{"fid":4,"station_id":"EV-04","building_id":"EV","floor":"1","indoor/outdoor":"indoor"},"geometry":{"type":"Point","coordinates":[-73.578448015864637,45.49566061912941]}}
+]
+}

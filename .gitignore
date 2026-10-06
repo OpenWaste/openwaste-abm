@@ -2,3 +2,6 @@
 __pycache__/
 *.py[cod]
 .venv/
+
+# Local credentials
+local_settings.toml

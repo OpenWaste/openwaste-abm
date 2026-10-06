@@ -1,0 +1,85 @@
+.ow-map-app {position:fixed!important;inset:0;z-index:10;overflow:hidden;background:#eef0f1;}
+.ow-toolbar,.ow-metrics,.ow-drawer,.ow-legend {position:absolute!important;z-index:3;background:rgba(255,255,255,.95)!important;backdrop-filter:blur(12px);border:1px solid #dce2e5;border-radius:12px;box-shadow:0 3px 18px #172b3a18;}
+.ow-toolbar {top:16px;left:16px;right:16px;align-items:center;padding:10px 14px;flex-wrap:wrap;}
+.ow-brand {margin-right:auto;white-space:nowrap;font-size:20px;color:#183b40;}
+.ow-brand small {font-size:10px;letter-spacing:1.5px;margin-left:10px;}
+.ow-metrics {top:86px;left:50%;transform:translateX(-50%);gap:0!important;padding:8px 0;white-space:nowrap;}
+.ow-metrics>div {padding:0 12px;min-width:95px;border-right:1px solid #e5eaec;}
+.ow-metrics small {display:block;font-size:9px;letter-spacing:1px;color:#576870;}
+.ow-metrics strong {display:block;font-size:22px;font-variant-numeric:tabular-nums;color:#173a40;}
+.ow-drawer {top:155px;bottom:76px;width:380px;max-width:calc(100vw - 32px);padding:18px;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;}
+.ow-left {left:16px;}.ow-right {right:16px;}
+.ow-drawer .widget-image {max-width:100%!important;}
+.ow-legend {bottom:20px;left:16px;padding:8px 12px;font-size:12px;}
+.ow-legend small {display:block;color:#64747d;font-size:10px;margin-top:4px;}
+.ow-toolbar .widget-button,.ow-drawer .widget-button {border-radius:6px;box-shadow:none;}
+@media(max-width:850px){.ow-brand{width:100%;}.ow-toolbar{top:8px;left:8px;right:8px;padding:8px;gap:4px!important;}.ow-toolbar .widget-button{width:auto!important;min-width:48px;}.ow-metrics{top:112px;width:calc(100% - 16px);display:grid!important;grid-template-columns:repeat(3,1fr);row-gap:6px!important;}.ow-metrics>div{min-width:0;padding:0 6px;}.ow-metrics strong{font-size:18px;}.ow-metrics small{font-size:8px;}.ow-drawer{top:225px;bottom:85px;left:8px;right:8px;width:auto;max-width:none;}.ow-legend{left:8px;bottom:23px;font-size:10px;}}
+
+/* Keep the title and the complete button group side by side. */
+.ow-brand {flex:1 1 auto;min-width:0;width:auto;white-space:normal;font-size:18px;line-height:1.25;}
+.ow-toolbar {flex-wrap:nowrap!important;}
+.ow-metrics {top:132px;}
+.ow-drawer {top:201px;bottom:110px;}
+.ow-legend {max-width:calc(100vw - 32px);}
+@media(max-width:850px){
+  .ow-brand{font-size:15px;}
+  .ow-toolbar .widget-button{font-size:11px;flex:1 1 auto;}
+  .ow-metrics{top:145px;}
+  .ow-drawer{top:255px;bottom:130px;}
+}
+
+/* All controls share one right-aligned group. */
+.ow-panel-buttons {margin-left:auto!important;width:auto!important;flex:0 0 auto;flex-wrap:nowrap!important;justify-content:flex-end;}
+.ow-drawer {font-size:14px;}
+.ow-parameters {font-size:14px;line-height:1.4;}
+.ow-parameters .v-label,
+.ow-parameters .v-field,
+.ow-parameters input,
+.ow-parameters .v-select__selection-text {font-size:14px!important;}
+.ow-parameters .v-input {margin-top:0!important;margin-bottom:0!important;padding-top:0!important;}
+.ow-parameters .v-input__details {min-height:0;padding-top:0;}
+.ow-parameters .v-messages:empty {display:none;}
+.ow-parameters .v-slider {min-height:32px;}
+.ow-parameters .v-slider.v-input--horizontal {margin-left:0;margin-right:0;}
+.ow-parameters .v-slider-thumb {--v-slider-thumb-size:12px!important;}
+.ow-parameters .v-slider-thumb__surface {width:12px!important;height:12px!important;}
+.ow-parameters .v-slider-thumb__surface::before {transform:scale(.65);}
+.ow-parameters .v-selection-control {min-height:28px;}
+.ow-parameters p {margin-bottom:4px;}
+@media(max-width:850px){
+  .ow-panel-buttons {gap:4px!important;display:grid!important;grid-template-columns:repeat(3,auto);}
+  .ow-brand {width:auto;font-size:14px;}
+  .ow-panel-buttons .widget-button {width:auto!important;}
+}
+
+/* Compact playback and outcome cards stacked along the left map edge. */
+.ow-console {position:absolute!important;top:112px;left:16px;right:auto;width:340px;max-width:calc(100vw - 32px);z-index:3;flex-direction:column!important;gap:6px!important;align-items:stretch;}
+.ow-playback,.ow-impact {background:rgba(255,255,255,.95)!important;border:1px solid #dce2e5;border-radius:10px;box-shadow:0 3px 18px #172b3a18;padding:8px 10px;min-width:0;flex:0 0 auto;}
+.ow-playback-status {display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px!important;align-items:center;}
+.ow-playback-status .widget-button {width:100%!important;}
+.ow-playback-count small {display:block;font-size:8px;letter-spacing:.3px;color:#576870;}
+.ow-playback-count strong {display:block;font-size:18px;line-height:1.2;color:#173a40;font-variant-numeric:tabular-nums;}
+.ow-console .ow-metrics {position:static!important;transform:none;width:100%;padding:0;box-shadow:none;border:0;background:transparent!important;display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:0!important;}
+.ow-console .ow-metrics>div {min-width:0;padding:0 5px;}
+.ow-console .ow-metrics>div:first-child {padding-left:0;}
+.ow-console .ow-metrics>div:last-child {border-right:0;}
+.ow-console .ow-metrics small {font-size:8px;letter-spacing:0;}
+.ow-console .ow-metrics strong {font-size:19px;line-height:1.25;}
+.ow-impact-note {font-size:9px;line-height:1.25;color:#64747d;}
+.ow-playback-speed {flex-direction:column!important;gap:0!important;}
+.ow-playback-speed>.v-input {min-width:0;margin:0!important;padding-top:0!important;}
+.ow-playback-speed .v-input__control {min-height:28px;}
+.ow-playback-speed .v-label {font-size:12px;}
+.ow-playback-speed .v-slider-thumb {--v-slider-thumb-size:12px!important;}
+.ow-playback-speed .v-slider-thumb__surface {width:12px!important;height:12px!important;}
+/* Open drawers on the right so Parameters does not cover playback. */
+.ow-drawer {top:112px;}
+.ow-drawer.ow-left {left:auto;right:16px;}
+@media(max-width:850px){
+  .ow-console {top:120px;left:8px;max-width:calc(100vw - 16px);}
+  .ow-drawer,.ow-drawer.ow-left {top:120px;left:auto;right:8px;width:380px;max-width:calc(100vw - 16px);}
+}
+@media(max-width:600px){
+  .ow-console {top:145px;}
+  .ow-drawer,.ow-drawer.ow-left {top:145px;}
+}

@@ -1,0 +1,2 @@
+-r requirements.txt
+anywidget==0.9.21
